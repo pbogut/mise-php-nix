@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+version=$ASDF_INSTALL_VERSION
+if [[ $ASDF_INSTALL_TYPE != version ]] || ! "$ASDF_PLUGIN_PATH/bin/list-all" | grep -Fxq -- "$version"; then
+	echo "Unsupported PHP version: $version. See 'mise ls-remote php'." >&2
+	exit 1
+fi
+if [[ $(uname -sm) != 'Linux x86_64' ]]; then
+	echo 'mise-php-nix requires x86_64 Linux for cached PHP packages.' >&2
+	exit 1
+fi
+
+nix=(nix --extra-experimental-features 'nix-command flakes')
+package=(--file "$ASDF_PLUGIN_PATH/php.nix" --argstr version "$version")
+
+# Request the stock PHP closure and Xdebug by output path, without building either.
+paths=$("${nix[@]}" eval "${package[@]}" binaryPaths --raw)
+mapfile -t binaries <<< "$paths"
+mkdir -p "$ASDF_INSTALL_PATH/bin"
+if ! "${nix[@]}" build --max-jobs 0 --out-link "$ASDF_INSTALL_PATH/cached" "${binaries[@]}"; then
+	echo "Could not fetch PHP $version and its extensions. Check the Fossar cache setup in README.md." >&2
+	exit 1
+fi
+
+"${nix[@]}" build "${package[@]}" runtime --out-link "$ASDF_INSTALL_PATH/runtime"
+ln -sfn ../runtime/bin/php "$ASDF_INSTALL_PATH/bin/php"
